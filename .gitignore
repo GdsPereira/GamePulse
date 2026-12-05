@@ -1,6 +1,7 @@
 /node_modules
 /dist
 /dist-release
+/GamePulse.exe
 /src-tauri/target
 self_test_report.json
 *.log
