@@ -30,5 +30,7 @@ export const api = {
   getSessionHistory: () => invoke<SessionReport[]>("get_session_history"),
   clearSessionHistory: () => invoke<void>("clear_session_history"),
   triggerFullRollback: () => invoke<DashboardSnapshot>("trigger_full_rollback"),
+  setGpuPreference: (exePath: string, preference: 1 | 2) =>
+    invoke<string>("set_gpu_preference", { exePath, preference }),
   elevateToAdmin: () => invoke<void>("elevate_to_admin"),
 };

@@ -2,6 +2,7 @@ pub mod analyzer;
 pub mod cmd;
 pub mod game_watcher;
 pub mod governor;
+pub mod gpu;
 pub mod network;
 pub mod privilege;
 pub mod snapshot;

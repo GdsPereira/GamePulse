@@ -1,4 +1,4 @@
-use crate::engine::{game_watcher, governor, network, privilege, whitelist};
+use crate::engine::{game_watcher, governor, gpu, network, privilege, whitelist};
 use crate::models::{AppConfig, DashboardSnapshot, DnsBenchmarkResult, SessionReport};
 use crate::{build_dashboard_snapshot, enter_gaming_mode, exit_gaming_mode, perform_full_rollback, AppState};
 use tauri::State;
@@ -295,6 +295,18 @@ pub fn trigger_full_rollback(state: State<'_, AppState>) -> Result<DashboardSnap
     perform_full_rollback(&mut guard);
     guard.last_status_message = Some("Rollback completo aplicado: padrões do Windows restaurados.".into());
     Ok(build_dashboard_snapshot(&guard))
+}
+
+#[tauri::command]
+pub fn set_gpu_preference(
+    exe_path: String,
+    preference: u32,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let mut guard = state.daemon.lock().map_err(|_| "Estado interno bloqueado".to_string())?;
+    let msg = gpu::set_app_gpu_preference(&exe_path, preference, &mut guard.snapshot)?;
+    guard.last_status_message = Some(msg.clone());
+    Ok(msg)
 }
 
 #[tauri::command]

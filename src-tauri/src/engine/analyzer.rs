@@ -49,12 +49,15 @@ pub fn compute_impact_score(
     memory_mb: f64,
     disk_kbps: f64,
     net_endpoints: u32,
+    gpu_pct: f32,
+    vram_mb: f64,
 ) -> f32 {
     let cpu_component = cpu_pct * 2.5;
     let ram_component = ((memory_mb / 250.0) as f32).min(20.0);
     let disk_component = ((disk_kbps / 512.0) as f32).min(20.0);
     let net_component = (net_endpoints as f32 * 1.5).min(15.0);
-    (cpu_component + ram_component + disk_component + net_component).clamp(0.0, 100.0)
+    let gpu_component = (gpu_pct * 1.5).min(25.0) + ((vram_mb / 128.0) as f32).min(20.0);
+    (cpu_component + ram_component + disk_component + net_component + gpu_component).clamp(0.0, 100.0)
 }
 
 pub fn collect_socket_counts_by_pid() -> HashMap<u32, u32> {
@@ -177,6 +180,7 @@ impl ImpactAnalyzer {
         custom_games: &[String],
         contained_pids: &HashSet<u32>,
         trimmed_pids: &HashSet<u32>,
+        gpu_procs: &HashMap<u32, (f32, f64)>,
     ) -> SampleSnapshot {
         let elapsed_secs = self.last_sample_at.elapsed().as_secs_f64().max(0.25);
         self.last_sample_at = std::time::Instant::now();
@@ -230,7 +234,9 @@ impl ImpactAnalyzer {
             let disk = proc_.disk_usage();
             let disk_kbps = (disk.read_bytes + disk.written_bytes) as f64 / elapsed_secs / 1024.0;
             let net_endpoints = *socket_counts.get(&pid).unwrap_or(&0);
-            let impact_score = compute_impact_score(cpu_pct, memory_mb, disk_kbps, net_endpoints);
+            let (gpu_pct, vram_mb) = gpu_procs.get(&pid).copied().unwrap_or((0.0, 0.0));
+            let impact_score =
+                compute_impact_score(cpu_pct, memory_mb, disk_kbps, net_endpoints, gpu_pct, vram_mb);
 
             let protected = is_protected_process(
                 &exe_name,
@@ -264,6 +270,8 @@ impl ImpactAnalyzer {
                 memory_mb,
                 disk_kbps,
                 net_endpoints,
+                gpu_pct,
+                vram_mb,
                 impact_score,
                 containment,
                 containment_detail,
@@ -445,9 +453,9 @@ mod tests {
 
     #[test]
     fn impact_score_weights_cpu_ram_disk_net_and_clamps() {
-        let idle = compute_impact_score(0.0, 50.0, 0.0, 0);
-        let hog = compute_impact_score(20.0, 2000.0, 4096.0, 10);
-        let extreme = compute_impact_score(95.0, 8000.0, 50000.0, 100);
+        let idle = compute_impact_score(0.0, 50.0, 0.0, 0, 0.0, 0.0);
+        let hog = compute_impact_score(20.0, 2000.0, 4096.0, 10, 10.0, 512.0);
+        let extreme = compute_impact_score(95.0, 8000.0, 50000.0, 100, 90.0, 4096.0);
         assert!(idle < 1.0);
         assert!(hog > 60.0);
         assert_eq!(extreme, 100.0);
@@ -465,6 +473,8 @@ mod tests {
                 memory_mb: 1800.0,
                 disk_kbps: 200.0,
                 net_endpoints: 8,
+                gpu_pct: 4.0,
+                vram_mb: 320.0,
                 impact_score: 54.0,
                 containment: ContainmentStatus::Contained,
                 containment_detail: None,
@@ -477,6 +487,8 @@ mod tests {
                 memory_mb: 12.0,
                 disk_kbps: 0.0,
                 net_endpoints: 0,
+                gpu_pct: 0.0,
+                vram_mb: 0.0,
                 impact_score: 0.3,
                 containment: ContainmentStatus::Normal,
                 containment_detail: None,

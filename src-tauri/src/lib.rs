@@ -6,16 +6,18 @@ use crate::engine::{
     analyzer::{ImpactAnalyzer, SessionAccumulator},
     game_watcher,
     governor,
+    gpu,
     network::{self, NetworkMonitor},
     privilege,
     snapshot::SnapshotManager,
     topology, whitelist,
 };
 use crate::models::{
-    ActiveGameInfo, AppConfig, CpuTopologyInfo, DashboardSnapshot, GameModeState, ProcessMetric,
+    ActiveGameInfo, AppConfig, CpuTopologyInfo, DashboardSnapshot, GameModeState, GpuTelemetry,
+    ProcessMetric,
 };
 use chrono::Utc;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,6 +33,7 @@ pub struct DaemonState {
     pub game_started_instant: Option<Instant>,
     pub manual_override: Option<String>,
     pub topology: CpuTopologyInfo,
+    pub gpu: GpuTelemetry,
     pub analyzer: ImpactAnalyzer,
     pub snapshot: SnapshotManager,
     pub config: AppConfig,
@@ -68,12 +71,15 @@ impl DaemonState {
 
         let analyzer = ImpactAnalyzer::new(topo.total_logical);
 
+        let (initial_gpu, _) = gpu::query_gpu_snapshot();
+
         Self {
             mode: GameModeState::Idle,
             active_game: None,
             game_started_instant: None,
             manual_override: None,
             topology: topo,
+            gpu: initial_gpu,
             analyzer,
             snapshot,
             config,
@@ -99,6 +105,7 @@ pub fn recover_dirty_snapshot(snapshot: &mut SnapshotManager) {
     network::restore_mmcss_tuning(snapshot);
     network::restore_dns(snapshot);
     network::restore_wifi_scan(snapshot);
+    gpu::restore_gpu_preferences(snapshot);
     snapshot.clear_all();
 }
 
@@ -117,6 +124,7 @@ pub fn build_dashboard_snapshot(d: &DaemonState) -> DashboardSnapshot {
         ram_total_gb: d.ram_total_gb,
         ram_used_pct: d.ram_used_pct,
         topology: d.topology.clone(),
+        gpu: d.gpu.clone(),
         processes: d.last_metrics.iter().take(40).cloned().collect(),
         contained_count: d.contained_pids.len(),
         network: d.network.telemetry(),
@@ -212,13 +220,20 @@ pub fn perform_full_rollback(d: &mut DaemonState) {
     exit_gaming_mode(d);
     network::restore_mmcss_tuning(&mut d.snapshot);
     network::restore_dns(&mut d.snapshot);
+    gpu::restore_gpu_preferences(&mut d.snapshot);
     d.network.mmcss_active = false;
     let (_, dns_servers) = network::read_active_dns_servers();
     d.network.active_dns = dns_servers;
     d.snapshot.clear_all();
 }
 
-fn run_background_tick(d: &mut DaemonState, ping_ms: Option<f64>) {
+fn run_background_tick(
+    d: &mut DaemonState,
+    ping_ms: Option<f64>,
+    gpu_tel: GpuTelemetry,
+    gpu_procs: HashMap<u32, (f32, f64)>,
+) {
+    d.gpu = gpu_tel;
     d.network.push_probe(ping_ms);
     let net_tel = d.network.telemetry();
 
@@ -234,6 +249,7 @@ fn run_background_tick(d: &mut DaemonState, ping_ms: Option<f64>) {
         &d.config.custom_games,
         &d.contained_pids,
         &d.trimmed_pids,
+        &gpu_procs,
     );
 
     d.cpu_total_pct = sample.cpu_total_pct;
@@ -381,6 +397,7 @@ pub fn run_self_test() -> Result<String, String> {
     let snapshot = SnapshotManager::new_at(SnapshotManager::default_app_dir());
     let mut analyzer = ImpactAnalyzer::new(topo.total_logical);
     std::thread::sleep(Duration::from_millis(350));
+    let (gpu_tel, gpu_procs) = gpu::query_gpu_snapshot();
     let sample = analyzer.sample(
         None,
         game_watcher::get_foreground_pid(),
@@ -389,6 +406,7 @@ pub fn run_self_test() -> Result<String, String> {
         &[],
         &HashSet::new(),
         &HashSet::new(),
+        &gpu_procs,
     );
 
     let rt = tokio::runtime::Runtime::new().map_err(|e| format!("Tokio init error: {e}"))?;
@@ -398,6 +416,7 @@ pub fn run_self_test() -> Result<String, String> {
         "status": "ok",
         "is_elevated": privilege::is_elevated(),
         "topology": topo,
+        "gpu": gpu_tel,
         "process_count": sample.raw_processes.len(),
         "top_process": sample.metrics.first().map(|m| &m.exe_name),
         "cpu_total_pct": sample.cpu_total_pct,
@@ -434,6 +453,7 @@ pub fn run() {
             commands::get_session_history,
             commands::clear_session_history,
             commands::trigger_full_rollback,
+            commands::set_gpu_preference,
             commands::elevate_to_admin,
         ])
         .setup(move |app| {
@@ -520,9 +540,12 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 loop {
                     let ping_ms = network::probe_latency_ms("1.1.1.1", 1000).await;
+                    let (gpu_tel, gpu_procs) = tokio::task::spawn_blocking(gpu::query_gpu_snapshot)
+                        .await
+                        .unwrap_or_else(|_| (GpuTelemetry::default(), HashMap::new()));
                     let sleep_ms = {
                         if let Ok(mut guard) = daemon_loop.lock() {
-                            run_background_tick(&mut guard, ping_ms);
+                            run_background_tick(&mut guard, ping_ms, gpu_tel, gpu_procs);
                             if guard.mode == GameModeState::Gaming {
                                 2500
                             } else {

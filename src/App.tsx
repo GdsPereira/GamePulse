@@ -144,6 +144,16 @@ export function App() {
     }
   };
 
+  const handleSetGpuPreference = async (exePath: string, preference: 1 | 2) => {
+    try {
+      const msg = await api.setGpuPreference(exePath, preference);
+      showNotice(msg);
+      refresh();
+    } catch (err) {
+      showNotice(String(err), true);
+    }
+  };
+
   const handleFullRollback = async () => {
     try {
       const next = await api.triggerFullRollback();
@@ -269,6 +279,7 @@ export function App() {
                 onContain={handleContain}
                 onRestore={handleRestore}
                 onWhitelist={(exe) => handleWhitelist(exe, true)}
+                onSetGpuPreference={handleSetGpuPreference}
               />
             )}
             {tab === "post" && (

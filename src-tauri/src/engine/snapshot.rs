@@ -165,6 +165,20 @@ impl SnapshotManager {
         }
     }
 
+    pub fn record_gpu_preference_if_unset(&mut self, exe_path: String, previous: Option<String>) {
+        if !self.state.original_gpu_preferences.contains_key(&exe_path) {
+            self.state.original_gpu_preferences.insert(exe_path, previous);
+            self.persist();
+        }
+    }
+
+    pub fn clear_gpu_preferences(&mut self) {
+        if !self.state.original_gpu_preferences.is_empty() {
+            self.state.original_gpu_preferences.clear();
+            self.persist();
+        }
+    }
+
     pub fn has_pending_os_changes(&self) -> bool {
         self.state.original_power_plan_guid.is_some()
             || self.state.active_qos_policy_name.is_some()
@@ -172,6 +186,7 @@ impl SnapshotManager {
             || self.state.original_mmcss.is_some()
             || self.state.original_dns.is_some()
             || self.state.wifi_autoconfig_disabled_iface.is_some()
+            || !self.state.original_gpu_preferences.is_empty()
     }
 
     pub fn clear_all(&mut self) {

@@ -19,6 +19,21 @@ export interface CpuTopologyInfo {
   summary: string;
 }
 
+export interface GpuTelemetry {
+  available: boolean;
+  name: string;
+  utilization_pct: number;
+  temperature_c: number;
+  vram_used_mb: number;
+  vram_total_mb: number;
+  vram_used_pct: number;
+  power_watts: number | null;
+  clock_mhz: number | null;
+  hags_enabled: boolean;
+  game_mode_enabled: boolean;
+  gpu_hogs_count: number;
+}
+
 export interface ProcessMetric {
   pid: number;
   exe_name: string;
@@ -27,6 +42,8 @@ export interface ProcessMetric {
   memory_mb: number;
   disk_kbps: number;
   net_endpoints: number;
+  gpu_pct: number;
+  vram_mb: number;
   impact_score: number;
   containment: ContainmentStatus;
   containment_detail: string | null;
@@ -124,6 +141,7 @@ export interface SnapshotState {
     servers: string[];
   } | null;
   wifi_autoconfig_disabled_iface: string | null;
+  original_gpu_preferences?: Record<string, string | null>;
 }
 
 export interface DashboardSnapshot {
@@ -135,6 +153,7 @@ export interface DashboardSnapshot {
   ram_total_gb: number;
   ram_used_pct: number;
   topology: CpuTopologyInfo;
+  gpu: GpuTelemetry;
   processes: ProcessMetric[];
   contained_count: number;
   network: NetworkTelemetry;

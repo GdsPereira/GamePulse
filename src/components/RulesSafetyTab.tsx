@@ -249,7 +249,9 @@ export function RulesSafetyTab({
           <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
             Processos no snapshot: {Object.keys(data.snapshot_state.throttled_processes).length} •
             Plano energia backup: {data.snapshot_state.original_power_plan_guid ? "Sim" : "Não"} •
-            Serviços pausados: {data.snapshot_state.paused_services.length}
+            Serviços pausados: {data.snapshot_state.paused_services.length} •
+            Preferências GPU backup:{" "}
+            {Object.keys(data.snapshot_state.original_gpu_preferences ?? {}).length}
           </div>
         </div>
 
