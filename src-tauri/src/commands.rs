@@ -1,4 +1,4 @@
-use crate::engine::{governor, network, privilege, whitelist};
+use crate::engine::{game_watcher, governor, network, privilege, whitelist};
 use crate::models::{AppConfig, DashboardSnapshot, DnsBenchmarkResult, SessionReport};
 use crate::{build_dashboard_snapshot, enter_gaming_mode, exit_gaming_mode, perform_full_rollback, AppState};
 use tauri::State;
@@ -47,13 +47,16 @@ pub fn contain_process_now(pid: u32, state: State<'_, AppState>) -> Result<Strin
         .map(|m| (m.exe_name.clone(), m.exe_path.clone()))
         .ok_or_else(|| format!("Processo PID {pid} não encontrado na amostra atual."))?;
 
+    let fg_pid = game_watcher::get_foreground_pid();
     if whitelist::is_protected_process(
         &proc_info.0,
         proc_info.1.as_deref(),
         pid,
         active_pid,
+        fg_pid,
         self_pid,
         &guard.config.user_whitelist,
+        &guard.config.custom_games,
     ) {
         return Err(format!("'{}' é protegido e não pode ser contido.", proc_info.0));
     }

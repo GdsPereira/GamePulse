@@ -4,12 +4,44 @@ use crate::models::{ContainmentStatus, ProcessMetric, SessionReport, VillainSumm
 use chrono::Utc;
 use std::collections::{HashMap, HashSet};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+use windows::core::PWSTR;
+use windows::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_ESTAB,
     MIB_UDPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows::Win32::Networking::WinSock::AF_INET;
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
+
+struct SafeQueryHandle(HANDLE);
+impl Drop for SafeQueryHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+fn query_process_image_path(pid: u32) -> Option<String> {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let _guard = SafeQueryHandle(handle);
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        if QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+            .is_ok()
+            && len > 0
+        {
+            return Some(String::from_utf16_lossy(&buf[..len as usize]));
+        }
+    }
+    None
+}
 
 /// Computes normalized Impact Score (0.0..=100.0) for background process interference.
 pub fn compute_impact_score(
@@ -135,11 +167,14 @@ impl ImpactAnalyzer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn sample(
         &mut self,
         active_game_pid: Option<u32>,
+        foreground_pid: Option<u32>,
         self_pid: u32,
         user_whitelist: &[String],
+        custom_games: &[String],
         contained_pids: &HashSet<u32>,
         trimmed_pids: &HashSet<u32>,
     ) -> SampleSnapshot {
@@ -175,7 +210,10 @@ impl ImpactAnalyzer {
                 continue;
             }
             let exe_name = proc_.name().to_string_lossy().to_string();
-            let exe_path = proc_.exe().map(|p| p.to_string_lossy().to_string());
+            let exe_path = proc_
+                .exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .or_else(|| query_process_image_path(pid));
 
             raw_processes.push(RawProcInfo {
                 pid,
@@ -199,8 +237,10 @@ impl ImpactAnalyzer {
                 exe_path.as_deref(),
                 pid,
                 active_game_pid,
+                foreground_pid,
                 self_pid,
                 user_whitelist,
+                custom_games,
             );
 
             let (containment, containment_detail) = if protected {

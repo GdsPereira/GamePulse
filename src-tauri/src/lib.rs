@@ -223,12 +223,15 @@ fn run_background_tick(d: &mut DaemonState, ping_ms: Option<f64>) {
     let net_tel = d.network.telemetry();
 
     let active_pid = d.active_game.as_ref().and_then(|g| g.pid);
+    let fg_pid = game_watcher::get_foreground_pid();
     let self_pid = std::process::id();
 
     let sample = d.analyzer.sample(
         active_pid,
+        fg_pid,
         self_pid,
         &d.config.user_whitelist,
+        &d.config.custom_games,
         &d.contained_pids,
         &d.trimmed_pids,
     );
@@ -254,12 +257,21 @@ fn run_background_tick(d: &mut DaemonState, ping_ms: Option<f64>) {
             exit_gaming_mode(d);
         }
         (GameModeState::Gaming, Some((pid, exe, path, manual))) => {
-            // Update active game pid if manual or switched
+            // Upgrade active_game if a real game opened during Manual Mode or game switched
             if let Some(ref mut g) = d.active_game {
-                if g.exe_name != exe && !manual {
+                if g.pid != pid || g.exe_name != exe {
                     g.pid = pid;
                     g.exe_name = exe;
                     g.exe_path = path;
+                    g.manual_override = manual;
+                }
+            }
+            // Safety invariant: if the detected game PID was ever contained, restore it immediately
+            if let Some(gpid) = pid {
+                if let Some(orig) = d.snapshot.state.throttled_processes.get(&gpid).cloned() {
+                    let _ = governor::restore_process(gpid, &orig);
+                    d.snapshot.remove_process_record(gpid);
+                    d.contained_pids.remove(&gpid);
                 }
             }
         }
@@ -280,8 +292,10 @@ fn run_background_tick(d: &mut DaemonState, ping_ms: Option<f64>) {
                     m.exe_path.as_deref(),
                     m.pid,
                     cur_game_pid,
+                    fg_pid,
                     self_pid,
                     &d.config.user_whitelist,
+                    &d.config.custom_games,
                 ) {
                     continue;
                 }
@@ -319,8 +333,10 @@ fn run_background_tick(d: &mut DaemonState, ping_ms: Option<f64>) {
                             m.exe_path.as_deref(),
                             m.pid,
                             cur_game_pid,
+                            fg_pid,
                             self_pid,
                             &d.config.user_whitelist,
+                            &d.config.custom_games,
                         )
                     {
                         if governor::smart_trim_process_ram(m.pid) {
@@ -367,8 +383,10 @@ pub fn run_self_test() -> Result<String, String> {
     std::thread::sleep(Duration::from_millis(350));
     let sample = analyzer.sample(
         None,
+        game_watcher::get_foreground_pid(),
         std::process::id(),
         &AppConfig::default().user_whitelist,
+        &[],
         &HashSet::new(),
         &HashSet::new(),
     );
